@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { constants, createCipheriv, createHash, generateKeyPairSync, publicEncrypt, randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPlugin } from '../bin/lx2lekis.mjs';
+import { buildPlugin, writePlugin } from '../bin/lx2lekis.mjs';
 import { loadInternals, loadPlugin, requestOverSocket } from './harness.mjs';
 import { openEapi, startMockServer } from './mock-server.mjs';
 
@@ -758,6 +758,19 @@ try {
     assert.equal(of('/**\n * @name 任意\n */\n', 'x.js', { name: '自定义名字' }).name, '自定义名字');
     assert.equal(of('/**\n * @name 幻音音源\n * @homepage https://github.com/\n */\n', '幻音音源 v3.js').homepage, undefined, '只有域名的主页不算主页');
     assert.match(of('/**\n * @name 𠮷𠮷\n */\n', '𠮷𠮷.js').id, /^lx\.source-[0-9a-f]{10}$/, '拼音表和 ASCII 都没有可用字符时才退回哈希');
+  });
+
+  await test('zip 文件名可以用中文（只有 manifest.id 必须 ASCII）', () => {
+    const tmp = mkdtempSync('/tmp/lx2lekis-zip-');
+    try {
+      const built = buildPlugin('/**\n * @name 三音源融合\n */\n', { fileName: '三音源融合V9.9.9.js' });
+      writePlugin(built, tmp, { zip: true, zipName: built.manifest.name });
+      assert.equal(built.manifest.id, 'lx.san-yin-yuan-rong-he');
+      assert.ok(existsSync(`${tmp}/LX 三音源融合.zip`));
+      assert.ok(existsSync(`${tmp}/lx.san-yin-yuan-rong-he/plugin.json`));
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 } finally {
   await server.close();

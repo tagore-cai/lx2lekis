@@ -60,6 +60,7 @@ node bin/lx2lekis.mjs inspect "音源.js"
 ```
 
 把生成的 `.zip` 在 Lekis 里安装（设置 → 插件 → 安装），插件名统一带 `LX ` 前缀，方便和原生插件区分。
+zip 文件名可以是中文（`--zip --cn-zip`），Lekis 安装时只看扩展名和包内的 `plugin.json`，真正受 ASCII 限制的只有 `manifest.id`。
 
 转换过程全程是静态的：不执行脚本，只是把它作为字符串内嵌。
 
@@ -104,10 +105,11 @@ Lekis 播放时会明确报出来，用 `--network 域名` 补上重新转换即
 | 选项 | 说明 |
 | --- | --- |
 | `--out <目录>` | 输出目录（默认 `./lekis-plugins`） |
-| `--id <id>` / `--name <名称>` | 指定插件 ID / 名称（默认从 `@name` / 文件名推导，中文名退回内容哈希） |
+| `--id <id>` / `--name <名称>` | 指定插件 ID / 名称（默认从 `@name` / 文件名推导，纯中文名转拼音，再退回内容哈希） |
 | `--network a.com,*.b.com` | 追加白名单域名 |
 | `--cdn auto\|all\|none` | 按脚本声明的平台自动补 CDN 域名（默认）/ 补全部平台 / 不补 |
-| `--zip` | 同时生成 `<id>.zip` |
+| `--zip` | 同时生成 `<id>.zip`（与 `--cn-zip` 配合时文件名为中文显示名） |
+| `--cn-zip` | 配合 `--zip` 使用，zip 文件名用中文插件名（如 `LX 三音源融合.zip`）；只有 `plugin.json` 里的 `id` 必须是 ASCII |
 | `--force` | 覆盖已存在的输出 |
 | boot-test：`--plugins <目录>` `--timeout <秒>` `--probe <路径>` | 定稿输出目录 / 单次调用超时 / 指定 probe 可执行文件 |
 

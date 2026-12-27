@@ -463,7 +463,12 @@ export function makeZip(files) {
   return Buffer.concat([...chunks, ...central, end]);
 }
 
-export function writePlugin(built, outDir, { zip = false, force = false } = {}) {
+/** zip 文件名可用中文，只需去掉文件系统不允许的字符。 */
+function safeZipName(name) {
+  return String(name || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'plugin';
+}
+
+export function writePlugin(built, outDir, { zip = false, force = false, zipName } = {}) {
   const dir = join(outDir, built.manifest.id);
   if (!force && existsSync(join(dir, 'plugin.json'))) {
     throw new Error(`目标已存在：${dir}（用 --force 覆盖）`);
@@ -471,7 +476,10 @@ export function writePlugin(built, outDir, { zip = false, force = false } = {}) 
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify(built.manifest, null, 2) + '\n');
   writeFileSync(join(dir, 'index.js'), built.indexJs);
-  if (zip) writeFileSync(`${dir}.zip`, makeZip([['plugin.json', readFileSync(join(dir, 'plugin.json'))], ['index.js', Buffer.from(built.indexJs, 'utf8')]]));
+  if (zip) {
+    const zipPath = join(outDir, `${safeZipName(zipName || built.manifest.id)}.zip`);
+    writeFileSync(zipPath, makeZip([['plugin.json', readFileSync(join(dir, 'plugin.json'))], ['index.js', Buffer.from(built.indexJs, 'utf8')]]));
+  }
   return dir;
 }
 
@@ -517,7 +525,7 @@ async function main(argv) {
     const arg = rest[i];
     if (arg.startsWith('--')) {
       const [key, inline] = arg.replace(/^--/, '').split('=');
-      if (['zip', 'force'].includes(key)) flags[key] = true;
+      if (['zip', 'force', 'cn-zip'].includes(key)) flags[key] = true;
       else flags[key] = inline !== undefined ? inline : rest[++i];
     } else positional.push(arg);
   }
@@ -538,7 +546,7 @@ async function main(argv) {
     if (!file) return usage('convert 需要一个脚本路径');
     const source = readFileSync(file, 'utf8');
     const built = buildPlugin(source, { fileName: basename(file), id: flags.id, name: flags.name, network: parseNetwork(flags.network), cdn: flags.cdn });
-    const dir = writePlugin(built, outDir, { zip: !!flags.zip, force: !!flags.force });
+    const dir = writePlugin(built, outDir, { zip: !!flags.zip, force: !!flags.force, zipName: flags['cn-zip'] ? built.manifest.name : undefined });
     console.log(formatReport(built.report));
     console.log(`  输出      : ${dir}${flags.zip ? ` + ${dir}.zip` : ''}`);
     if (!built.report.isLx) console.log('  警告      : 这个文件看起来不是 LX 自定义源脚本（没找到 lx / EVENT_NAMES / musicUrl）。');
@@ -561,7 +569,7 @@ async function main(argv) {
         final = buildPlugin(source, { fileName: basename(file), id: `${built.manifest.id}-${createHash('sha1').update(source).digest('hex').slice(0, 6)}`, network: parseNetwork(flags.network), cdn: flags.cdn });
       }
       seen.add(final.manifest.id);
-      const target = writePlugin(final, outDir, { zip: !!flags.zip, force: true });
+      const target = writePlugin(final, outDir, { zip: !!flags.zip, force: true, zipName: flags['cn-zip'] ? final.manifest.name : undefined });
       reports.push({ file, dir: target, ...final.report });
       console.log(`${final.report.isLx ? '✓' : '?'} ${basename(file).padEnd(44)} → ${final.manifest.id}`);
     }
@@ -576,8 +584,8 @@ async function main(argv) {
 function usage(message) {
   if (message) console.error(`错误：${message}\n`);
   console.error(`用法：
-  lx2lekis convert <脚本.js> [--out 目录] [--id ID] [--name 名称] [--network a.com,b.com] [--cdn auto|all|none] [--zip] [--force]
-  lx2lekis batch <目录> [--out 目录] [--network ...] [--cdn ...] [--zip]
+  lx2lekis convert <脚本.js> [--out 目录] [--id ID] [--name 名称] [--network a.com,b.com] [--cdn auto|all|none] [--zip] [--cn-zip] [--force]
+  lx2lekis batch <目录> [--out 目录] [--network ...] [--cdn ...] [--zip] [--cn-zip]
   lx2lekis inspect <脚本.js> [--json]`);
   return 1;
 }
