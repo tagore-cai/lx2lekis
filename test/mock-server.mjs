@@ -1,5 +1,5 @@
 // 本地 mock 服务器：只监听 127.0.0.1，路由与 probe（Rust 版 mock）保持一致。
-import { createDecipheriv, createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 function wav() {
@@ -147,6 +147,74 @@ const PLATFORM_MOCKS = {
   },
 };
 
+// 五个平台的榜单接口：与 LX 手机端 leaderboard.js 同形状、同签名（能离线验证 weapi / wbd 等），
+// 数据是造的。run.mjs 用一个 transport 把垫片里写死的榜单域名改写到这些本地路由。
+const KW_WBD_KEY = Buffer.from([112, 87, 39, 61, 199, 250, 41, 191, 57, 68, 45, 114, 221, 94, 140, 228]);
+const BOARD_MOCKS = {
+  wyDetail({ form }) {
+    if (!form.params || !/^[A-Za-z0-9+/=]+$/.test(form.params) || !/^[0-9a-fA-F]{256}$/.test(form.encSecKey || '')) throw new MockFailure('网易云 weapi 参数不对');
+    return { code: 200, playlist: { id: 3778678, trackIds: WY_SONGS.map(item => ({ id: item.id })) } };
+  },
+  wySong({ form }) {
+    if (!form.params || !/^[0-9a-fA-F]{256}$/.test(form.encSecKey || '')) throw new MockFailure('网易云 weapi 参数不对');
+    return { code: 200, songs: WY_SONGS.map(item => ({ ...item, name: item.name || '榜单歌曲' })), privileges: WY_SONGS.map(item => ({ id: item.id, ...item.privilege })) };
+  },
+  tx({ raw }) {
+    const body = JSON.parse(raw.toString('utf8'));
+    const req = body.toplist;
+    if (!req || req.module !== 'musicToplist.ToplistInfoServer' || req.method !== 'GetDetail' || !req.param || req.param.topid === undefined) throw new MockFailure('QQ 榜单请求体不对');
+    const total = Math.min(req.param.num || 100, TX_SONGS.length);
+    return { code: 0, toplist: { code: 0, data: { songInfoList: TX_SONGS.slice(0, total).map(item => ({ ...item, title: '榜单歌曲' })) } } };
+  },
+  kg({ url }) {
+    const rankid = url.searchParams.get('rankid');
+    const page = Number(url.searchParams.get('page')) || 1;
+    const raw = {
+      Hash: KG_SONGS[0].FileHash, '320hash': KG_SONGS[0].HQFileHash, sqhash: KG_SONGS[0].SQFileHash,
+      filesize: KG_SONGS[0].FileSize, '320filesize': KG_SONGS[0].HQFileSize, sqfilesize: KG_SONGS[0].SQFileSize,
+      filesize_high: 0, songname: '榜单歌曲', authors: [{ author_name: '歌手甲' }], remark: '专辑甲',
+      album_id: 70001, audio_id: 333001, duration: 269, album_sizable_cover: 'http://imge.kugou.com/stdmusic/{size}/a.jpg',
+    };
+    const item = page > 1 ? '' : `<em style="display: none;">${JSON.stringify(raw)}</em>`;
+    return {
+      type: 'text/html; charset=utf-8',
+      raw: `<script>var gbParams = { rankid: "${rankid}", curPage: "${page}", totalPage: "3" };</script>${item}`,
+    };
+  },
+  kw({ url }) {
+    const data = url.searchParams.get('data') || '';
+    const time = url.searchParams.get('time') || '';
+    const sign = url.searchParams.get('sign') || '';
+    if (url.searchParams.get('appId') !== 'y67sprxhhpws') throw new MockFailure('酷我 wbd appId 不对');
+    if (createHash('md5').update(`y67sprxhhpws${data}${time}`).digest('hex').toUpperCase() !== sign) throw new MockFailure('酷我 wbd sign 不对');
+    const decipher = createDecipheriv('aes-128-ecb', KW_WBD_KEY, null);
+    const params = JSON.parse(Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8'));
+    const pn = Number(params.pn) || 0;
+    const rn = Number(params.rn) || 100;
+    const musiclist = pn === 0
+      ? Array.from({ length: Math.min(rn, 3) }, (_, i) => ({
+          id: 44400 + i, name: `榜单歌曲 ${i + 1}`, artist: '歌手甲', album: '专辑甲', albumId: '60001',
+          duration: 269, pic: 'http://img1.kuwo.cn/star/albumcover/300/a.jpg',
+          n_minfo: 'level:e,bitrate:128,format:mp3,size:4.12Mb;level:p,bitrate:320,format:mp3,size:10.3Mb;level:ff,bitrate:2000,format:flac,size:21.25Mb',
+        }))
+      : [];
+    const cipher = createCipheriv('aes-128-ecb', KW_WBD_KEY, null);
+    const encrypted = Buffer.concat([cipher.update(Buffer.from(JSON.stringify({ code: 200, data: { total: 3, musiclist } }))), cipher.final()]);
+    return { type: 'text/plain; charset=utf-8', raw: encrypted.toString('base64') };
+  },
+  mg({ url }) {
+    const columnId = url.searchParams.get('columnId') || '';
+    const contents = MG_SONGS.map(item => ({
+      objectInfo: {
+        ...item, songName: `榜单歌曲 ${columnId}`, album: '专辑甲', artists: [{ id: '112', name: '歌手甲' }],
+        newRateFormats: [{ formatType: 'PQ', size: 4317311 }, { formatType: 'HQ', size: 10792962 }],
+        albumImgs: [{ img: 'https://d.musicapp.migu.cn/1.webp' }],
+      },
+    }));
+    return { code: '000000', columnInfo: { contents } };
+  },
+};
+
 export function startMockServer(port = 3719) {
   const hits = [];
   const server = createServer((req, res) => {
@@ -180,6 +248,20 @@ export function startMockServer(port = 3719) {
         } catch (error) {
           if (!(error instanceof MockFailure)) throw error;
           server.failures.push(`${name}: ${error.message}`);
+          return send(400, {}, { mockFailure: error.message });
+        }
+      }
+      // 榜单离线路由
+      if (path.startsWith('/board/')) {
+        const name = path.slice('/board/'.length);
+        const mock = BOARD_MOCKS[name];
+        if (!mock) return send(404, {}, { code: 404, path });
+        try {
+          const result = mock({ url, headers, raw: body, form: Object.fromEntries(new URLSearchParams(body.toString('utf8'))) });
+          return send(200, {}, result.raw ?? result, result.type);
+        } catch (error) {
+          if (!(error instanceof MockFailure)) throw error;
+          server.failures.push(`board:${name}: ${error.message}`);
           return send(400, {}, { mockFailure: error.message });
         }
       }

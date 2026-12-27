@@ -176,6 +176,7 @@ function lx2_trackFromMusicInfo(source, info, label = '') {
   // Lekis 只接受 https 的封面；几家平台的图片 CDN 都支持 https
   const artwork = String(musicInfo.img || '').replace(/^http:\/\//i, 'https://');
   return {
+    kind: 'track',
     id: lx2_encodeTrackId(source, musicInfo),
     title,
     artists,
@@ -320,7 +321,73 @@ function lx2_capabilities(scriptSource, meta) {
     return { url };
   }
 
-  return { search, stream };
+  /**
+   * Lekis 的「浏览音源」页：用 LX 客户端的榜单做目录。
+   *   ''                       → 「热播榜单」快捷入口 + 各平台目录
+   *   'hot'                    → 各平台代表热歌榜 / TOP500
+   *   'platform:<平台>'         → 该平台的榜单列表
+   *   'board:<平台>:<榜单ID>'    → 榜单曲目（cursor 为页码）
+   * 曲目 ID 与搜索一致（lx1.<平台>.<musicInfo>），点开即可交给脚本解析播放。
+   */
+  async function browse(params) {
+    const path = String((params && params.path) ?? '').trim();
+    const limit = Math.min(Math.max(1, Number(params && params.limit) || LX2_LEADERBOARD_LIMIT), LX2_LEADERBOARD_LIMIT);
+    const current = await boot();
+    const usable = LX2_ALL_SOURCES.filter(source => source !== 'local' && current.state.sources[source] && current.state.sources[source].actions.includes('musicUrl'));
+
+    if (!path) {
+      const items = [];
+      if (usable.length) items.push({ kind: 'folder', id: 'hot', title: '热播榜单', subtitle: '各平台热歌榜 / TOP500' });
+      for (const source of usable) {
+        if (!LX2_BOARDS[source]) continue;
+        items.push({ kind: 'folder', id: `platform:${source}`, title: LX2_SOURCE_NAMES[source] || source, subtitle: `${LX2_BOARDS[source].length} 个榜单` });
+      }
+      return { items };
+    }
+
+    if (path === 'hot') {
+      const items = [];
+      for (const source of usable) {
+        const bangid = LX2_HOT_BOARDS[source];
+        const board = (LX2_BOARDS[source] || []).find(entry => entry[0] === bangid);
+        if (!board) continue;
+        items.push({ kind: 'folder', id: `board:${source}:${board[0]}`, title: `${LX2_SOURCE_NAMES[source] || source} · ${board[1]}`, subtitle: '热播榜单' });
+      }
+      return { items };
+    }
+
+    const platform = /^platform:([a-z]+)$/.exec(path);
+    if (platform) {
+      const source = platform[1];
+      if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
+      const boards = LX2_BOARDS[source] || [];
+      return { items: boards.map(([bangid, name]) => ({ kind: 'folder', id: `board:${source}:${bangid}`, title: name, subtitle: LX2_SOURCE_NAMES[source] || source })) };
+    }
+
+    const board = /^board:([a-z]+):([A-Za-z0-9_-]+)$/.exec(path);
+    if (board) {
+      const source = board[1];
+      const bangid = board[2];
+      if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
+      const name = (LX2_BOARDS[source] || []).find(entry => entry[0] === bangid)?.[1] || bangid;
+      const page = Math.max(1, parseInt(params && params.cursor, 10) || 1);
+      let result;
+      try {
+        result = await lx2_fetchBoard(source, bangid, page, limit);
+      } catch (error) {
+        host.log.warn(`[lx2lekis] ${LX2_SOURCE_NAMES[source] || source} 榜单「${name}」获取失败：${lx2_errorText(error).slice(0, 200)}`);
+        if (page > 1 && !result) return { items: [] };
+        throw lx2_scriptError(error);
+      }
+      const items = result.list.map(info => lx2_trackFromMusicInfo(source, info, ` [${LX2_SHORT_SOURCE_NAMES[source] || source}]`)).filter(Boolean);
+      if (!items.length && page === 1) throw lx2_pluginError('unavailable', `${LX2_SOURCE_NAMES[source] || source} 榜单「${name}」没有返回曲目。`);
+      return result.hasMore ? { items, next: String(page + 1) } : { items };
+    }
+
+    return { items: [] };
+  }
+
+  return { search, stream, browse };
 }
 
 /** 链接 / ID 里带不出来的字段留空，和 LX 里对应平台的字段名保持一致。 */

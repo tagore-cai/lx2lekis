@@ -9,6 +9,7 @@
 // Lekis 宿主只有 md5 / sha256 / hmacSha256 / randomHex，所以 AES 与 RSA 在这里用纯 JS 实现。
 // ---------------------------------------------------------------------------
 const LX2_AES_SBOX = new Uint8Array(256);
+const LX2_AES_INV_SBOX = new Uint8Array(256);
 const LX2_AES_EXP = new Uint16Array(510);
 const LX2_AES_LOG = new Uint16Array(256);
 (() => {
@@ -25,6 +26,7 @@ const LX2_AES_LOG = new Uint16Array(256);
     // GF(2^8) 乘法逆元，再做仿射变换（循环左移，不是 GF 乘法）。
     const inv = i === 0 ? 0 : LX2_AES_EXP[255 - LX2_AES_LOG[i]];
     LX2_AES_SBOX[i] = (inv ^ rotl(inv, 1) ^ rotl(inv, 2) ^ rotl(inv, 3) ^ rotl(inv, 4) ^ 0x63) & 0xff;
+    LX2_AES_INV_SBOX[LX2_AES_SBOX[i]] = i;
   }
 })();
 
@@ -107,6 +109,58 @@ function lx2_aesEncrypt(mode, key, iv, data) {
     if (mode === 'cbc') prev = out.subarray(offset, offset + 16);
   }
   return out;
+}
+
+function lx2_aesInvSubShift(s, out) {
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out[c * 4 + r] = LX2_AES_INV_SBOX[s[((c - r + 4) & 3) * 4 + r]];
+}
+
+function lx2_aesInvMixColumns(s, out) {
+  for (let c = 0; c < 4; c++) {
+    const a0 = s[c * 4];
+    const a1 = s[c * 4 + 1];
+    const a2 = s[c * 4 + 2];
+    const a3 = s[c * 4 + 3];
+    out[c * 4] = lx2_gmul(a0, 14) ^ lx2_gmul(a1, 11) ^ lx2_gmul(a2, 13) ^ lx2_gmul(a3, 9);
+    out[c * 4 + 1] = lx2_gmul(a0, 9) ^ lx2_gmul(a1, 14) ^ lx2_gmul(a2, 11) ^ lx2_gmul(a3, 13);
+    out[c * 4 + 2] = lx2_gmul(a0, 13) ^ lx2_gmul(a1, 9) ^ lx2_gmul(a2, 14) ^ lx2_gmul(a3, 11);
+    out[c * 4 + 3] = lx2_gmul(a0, 11) ^ lx2_gmul(a1, 13) ^ lx2_gmul(a2, 9) ^ lx2_gmul(a3, 14);
+  }
+}
+
+function lx2_aesDecryptBlock(schedule, input, inOffset, output, outOffset) {
+  const s = new Uint8Array(16);
+  const t = new Uint8Array(16);
+  const w = schedule.w;
+  for (let i = 0; i < 16; i++) s[i] = input[inOffset + i] ^ w[schedule.nr * 16 + i];
+  lx2_aesInvSubShift(s, t);
+  s.set(t);
+  for (let round = schedule.nr - 1; round >= 1; round--) {
+    const base = round * 16;
+    for (let i = 0; i < 16; i++) s[i] ^= w[base + i];
+    lx2_aesInvMixColumns(s, t);
+    lx2_aesInvSubShift(t, s);
+  }
+  for (let i = 0; i < 16; i++) output[outOffset + i] = s[i] ^ w[i];
+}
+
+/** AES 解密（PKCS#7 去填充），与 Node 的 createDecipheriv('aes-128-ecb' / 'aes-128-cbc', key, iv) 一致。 */
+function lx2_aesDecrypt(mode, key, iv, data) {
+  const schedule = lx2_aesExpandKey(key);
+  if (!data.length || data.length % 16) throw new Error('Invalid AES ciphertext length');
+  const out = new Uint8Array(data.length);
+  let prev = iv;
+  for (let offset = 0; offset < data.length; offset += 16) {
+    lx2_aesDecryptBlock(schedule, data, offset, out, offset);
+    if (mode === 'cbc') {
+      for (let i = 0; i < 16; i++) out[offset + i] ^= prev[i];
+      prev = data.subarray(offset, offset + 16);
+    }
+  }
+  const padLen = out[out.length - 1];
+  if (padLen < 1 || padLen > 16) return out;
+  for (let i = out.length - padLen; i < out.length; i++) if (out[i] !== padLen) return out;
+  return out.subarray(0, out.length - padLen);
 }
 
 // ---- SHA-1（QQ 音乐搜索接口的 zzc 签名要用；宿主只提供 md5 / sha256）------------------

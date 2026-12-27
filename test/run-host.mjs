@@ -63,9 +63,12 @@ const entryOf = (report, key) => {
   const arg = key.slice(colon + 1);
   const quality = call === 'stream' ? arg.slice(arg.lastIndexOf(':') + 1) : '';
   const id = call === 'stream' ? arg.slice(0, arg.lastIndexOf(':')) : arg;
-  const entry = report.results.find(
-    item => item.call === call && (call === 'search' ? item.params.query === id : item.params.id === id && item.params.quality === quality),
-  );
+  const entry = report.results.find(item => {
+    if (item.call !== call) return false;
+    if (call === 'search') return item.params.query === id;
+    if (call === 'browse') return item.params.path === arg;
+    return item.params.id === id && item.params.quality === quality;
+  });
   assert.ok(entry, `probe 没有返回 ${key} 的结果`);
   return entry;
 };
@@ -152,6 +155,20 @@ try {
     assert.deepEqual(page.items.map(item => item.title), ['晴天 周杰伦\u00a0(Live) [酷我]', '晴天 周杰伦 [酷狗]', '晴天 周杰伦 [QQ]', '晴天 周杰伦 [网易云]', '晴天 周杰伦 [咪咕]']);
     assert.deepEqual(page.items[4].artists, ['歌手甲']);
     assert.equal(page.items[4].artworkUrl, 'https://d.musicapp.migu.cn/data/oss/1.webp');
+  });
+
+  await test('browse：真实 QuickJS 宿主里返回 LX 榜单目录（热播榜单 + 平台 + 榜单列表）', () => {
+    const { report } = probe([...base, 'browse:', 'browse:hot', 'browse:platform:wy', 'browse:unknown'], { allowedExit: [0, 2] });
+    const root = ok(report, 'browse:');
+    assert.deepEqual(root.items.map(item => [item.kind, item.id]), [
+      ['folder', 'hot'], ['folder', 'platform:kw'], ['folder', 'platform:kg'], ['folder', 'platform:tx'], ['folder', 'platform:wy'],
+    ]);
+    const hot = ok(report, 'browse:hot');
+    assert.deepEqual(hot.items.map(item => item.id), ['board:kw:16', 'board:kg:8888', 'board:tx:26', 'board:wy:3778678']);
+    const wy = ok(report, 'browse:platform:wy');
+    assert.ok(wy.items.length >= 30);
+    assert.ok(wy.items.some(item => item.id === 'board:wy:3778678' && item.title === '热歌榜'));
+    assert.deepEqual(ok(report, 'browse:unknown'), { items: [] });
   });
 
   // ---- 合成脚本：播放 ---------------------------------------------------------------

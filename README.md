@@ -2,20 +2,20 @@
 
 LX Music 的「自定义音源脚本」和 Lekis Music 的「音源插件」是两套互不相通的规范。这个工具不改脚本本身，
 而是把脚本原样内嵌进一个 Lekis 插件，运行时在 Lekis 的 QuickJS 里按 **lx-music-mobile（手机端）** 的脚本
-运行环境补齐 `globalThis.lx`、`console`、`setTimeout`，再把 Lekis 的 `search` / `stream` 桥接到脚本的
-`musicUrl`。
+运行环境补齐 `globalThis.lx`、`console`、`setTimeout`，再把 Lekis 的 `search` / `browse` / `stream` 桥接到
+LX 客户端自己的搜索 / 榜单接口与脚本的 `musicUrl`。
 
 为什么按手机端补：LX 的脚本是桌面 / 手机通用的同一套，手机端给的接口是两端的公共子集，按它补需要的东西最少；
 按手机端能跑的脚本，在 Lekis 里同样走它在手机上验证过的那条分支。
 
 ```
 LX 脚本（原样内嵌） ──eval──▶ 垫片补出的手机端环境 ──桥接──▶ Lekis 插件能力
-   lx.request / send / on          lx.utils.crypto / buffer         search（内置五平台搜索）/ stream
+   lx.request / send / on          lx.utils.crypto / buffer         search / browse（LX 五平台搜索与榜单）/ stream
 ```
 
 ## 先看限制
 
-转换器解决的是「让脚本跑起来」。有两件事它解决不了，是两边规范本身的差异：
+转换器解决的是「让脚本跑起来」。有两处两边规范本身的差异，由垫片补齐：
 
 1. **关键词搜索是垫片补的，用的是 LX 手机端自己那套接口。** LX 脚本只负责「给一首已知的歌解析播放地址」，
    搜歌是 LX 客户端内置的，不在脚本里。Lekis 要求音源插件自己会搜（「换源」也靠它），所以垫片把
@@ -33,6 +33,8 @@ LX 脚本（原样内嵌） ──eval──▶ 垫片补出的手机端环境 �
      VIP 原曲可能缺）。
    搜索用到的域名（`interface.music.163.com`、`u.y.qq.com`、`songsearch.kugou.com`、`search.kuwo.cn`、
    `jadeite.migu.cn`）会按脚本声明的平台自动加进白名单。
+   「浏览音源」同理：LX 的目录（热歌榜 / 飙升榜等）也在客户端而不在脚本里，垫片搬来了
+   **lx-music-mobile `musicSdk` 五个平台的榜单**（`adapter/57-leaderboard.js`），见下文「桥接规则」。
 2. **HTTPS + 域名白名单。** Lekis 只放行 `https://` 且在 `permissions.network` 里声明过的域名（明文 `http://`
    只允许 127.0.0.1 / localhost）。垫片会自动把明文 `http://` 请求升级成同路径的 `https://`，脚本给出的明文
    播放地址也会先探测 https；但不支持 https 的接口就无解。混淆脚本把域名藏在字符串表里，静态抽不出来，
@@ -149,8 +151,9 @@ lekis-plugins/lx.<slug>/
   /* 30-crypto.js  AES-CBC / AES-ECB、RSA NoPadding、SHA-1、随机字节 */
   /* 40-runtime.js 定时器、事件循环钩子、console、所有网络请求的唯一出口 */
   /* 50-lx.js      globalThis.lx：request / send / on / utils.crypto / utils.buffer */
-  /* 55-search.js  内置平台搜索：照搬 LX 手机端 musicSdk 的五个搜索接口 + 签名 + 结果整理 */
-  /* 60-bridge.js  Lekis 的 search / stream ↔ 脚本的 musicUrl */
+  /* 55-search.js      内置平台搜索：照搬 LX 手机端 musicSdk 的五个搜索接口 + 签名 + 结果整理 */
+  /* 57-leaderboard.js 内置榜单浏览：照搬 LX 手机端五平台的榜单清单、接口 + 签名 + 结果整理 */
+  /* 60-bridge.js      Lekis 的 search / browse / stream ↔ 脚本的 musicUrl */
   const LX2LEKIS_SCRIPT = "<脚本原文>";
   const LX2LEKIS_META = { /* @name / @version … */ };
   Object.assign(globalThis, lx2_capabilities(LX2LEKIS_SCRIPT, LX2LEKIS_META));
@@ -169,6 +172,16 @@ Lekis 每次调用都会在新上下文里重新求值入口，所以启动是�
   条 / 平台 / 页），按名次轮流排列、标题带 `[平台]` 后缀，`cursor` 是页码，`limit` 限制条数。
 - **音质**：Lekis 给 `lossless / high / normal / low`，按脚本声明的音质挑最接近的一档
   （lossless → flac24bit → flac → 320k → 128k …）。
+- **`browse`**（Lekis 的「浏览音源」页）：用 **LX 客户端自己的榜单**当目录（`adapter/57-leaderboard.js`，
+  来自 lx-music-mobile v1.9.4 的 `musicSdk/*/leaderboard.js`），三级导航：
+  - `''` 根目录 →「热播榜单」快捷入口 + 脚本声明支持的各平台目录；
+  - `hot` → 各平台代表榜单（网易云热歌榜、QQ 热歌榜、酷狗 TOP500、酷我热歌榜、咪咕热歌榜）；
+  - `platform:<平台>` → 该平台的榜单列表（飙升榜 / 热歌榜 / 新歌榜 / TOP500 等）；
+  - `board:<平台>:<榜单ID>` → 榜单曲目，`cursor` 是页码。曲目 ID 与搜索完全一致，点开即可交给脚本解析播放。
+  五个平台的榜单接口与签名和 LX 一致；网易云走 `weapi` 歌单详情 + 歌曲详情，QQ 走 `musicu.fcg` 巅峰榜，
+  酷狗走 H5 榜单页（LX 的 `mobilecdnbj.kugou.com` 只有明文 http，其 HTTPS 证书与域名不匹配，Lekis 用不了），
+  酷我走 `wbd.kuwo.cn` 的 AES-128-ECB 参数与响应，咪咕走 `querycontentbyId.do`。榜单接口域名同样会按平台
+  自动加进白名单。
 - **`stream` 返回的播放地址必须是 https（或回环 http）且域名在白名单里**，这是 Lekis 的硬性校验。
 - 脚本抛出的错误按文字归类成 Lekis 的结构化错误码，见下表。
 

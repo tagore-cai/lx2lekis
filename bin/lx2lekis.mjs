@@ -14,8 +14,8 @@ import { inflateSync } from 'node:zlib';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ADAPTER_VERSION = '0.2.0';
-const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '60-bridge.js'];
+export const ADAPTER_VERSION = '0.3.0';
+const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '57-leaderboard.js', '60-bridge.js'];
 const ADAPTER_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
 
 // 各平台常见的音频 CDN / 接口域名，按脚本声明的平台自动补进白名单。
@@ -27,9 +27,10 @@ const CDN_DEFAULTS = {
   mg: ['*.migu.cn', '*.migu.com.cn'],
 };
 const PLATFORM_NAMES = { wy: '网易云音乐', tx: 'QQ音乐', kg: '酷狗音乐', kw: '酷我音乐', mg: '咪咕音乐' };
-// 垫片内置搜索用的接口域名（与 LX 手机端 musicSdk 一致）。搜索是插件自带的功能，
+// 垫片内置搜索 / 榜单用的接口域名（与 LX 手机端 musicSdk 一致）。这两项是插件自带的功能，
 // 所以不管 CDN 白名单怎么选，这些域名都要放行。
 const SEARCH_HOSTS = { wy: ['interface.music.163.com'], tx: ['u.y.qq.com'], kg: ['songsearch.kugou.com'], kw: ['search.kuwo.cn'], mg: ['jadeite.migu.cn'] };
+const LEADERBOARD_HOSTS = { wy: ['music.163.com'], tx: ['u.y.qq.com', 'c.y.qq.com'], kg: ['m.kugou.com'], kw: ['wbd.kuwo.cn'], mg: ['app.c.nf.migu.cn'] };
 
 const HEADER_BLOCK = /^\/\*[\S\s]+?\*\//;
 const HEADER_LINE = /^\s?\*\s?@(\w+)\s(.+)$/;
@@ -244,6 +245,7 @@ export function analyze(source) {
     maxLine,
     isLx: markers.globalLx + markers.eventRequest + markers.eventInited + markers.musicUrl >= 2,
     desktopOnlyApis: Object.entries(DESKTOP_ONLY_APIS).filter(([, rx]) => rx.test(code.replace(TYPEOF_PROBE, 'typeof'))).map(([name]) => name),
+    obfuscation,
     obfuscated,
     markers,
     hosts: extractHosts(source),
@@ -288,7 +290,9 @@ export function buildPlugin(source, options = {}) {
   const platforms = cdnMode === 'all' ? Object.keys(CDN_DEFAULTS) : options.platforms || info.platforms;
   const network = new Set(options.network || []);
   if (cdnMode !== 'none') for (const platform of platforms) for (const host of CDN_DEFAULTS[platform] || []) network.add(host.toLowerCase());
-  for (const platform of platforms) for (const host of SEARCH_HOSTS[platform] || []) network.add(host);
+  // 内置搜索 / 榜单是垫片自带的功能，与脚本是否混淆、能否静态识别平台无关，统一放行
+  for (const host of Object.values(SEARCH_HOSTS).flat()) network.add(host);
+  for (const host of Object.values(LEADERBOARD_HOSTS).flat()) network.add(host);
   for (const host of info.hosts) network.add(host);
 
   const manifest = {

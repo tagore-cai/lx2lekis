@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 export const ADAPTER_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
-export const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '60-bridge.js'];
+export const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '57-leaderboard.js', '60-bridge.js'];
 export const KNOWN_ERROR_CODES = new Set(['signIn', 'setup', 'unavailable', 'unsupported', 'rateLimited']);
 
 const HOST_PRELUDE = `
