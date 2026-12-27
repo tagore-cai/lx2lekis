@@ -745,11 +745,11 @@ try {
     assert.deepEqual(desktopOnly.report.desktopOnlyApis, ['fetch()', 'XMLHttpRequest', 'window.']);
   });
 
-  await test('插件 ID / 名称：英文名去掉版本号，中文名退回内容哈希，名字里的网址清掉', () => {
+  await test('插件 ID / 名称：英文名去版本号、纯中文名转拼音、名字里的网址清掉', () => {
     const of = (source, fileName, options = {}) => buildPlugin(source, { fileName, ...options }).manifest;
-    const hashId = /^lx\.source-[0-9a-f]{10}$/;
-    assert.match(of('/**\n * @name 六源合一\n */\n', '六源合一1.7.3.js').id, hashId);
+    assert.equal(of('/**\n * @name 六源合一\n */\n', '六源合一1.7.3.js').id, 'lx.liu-yuan-he-yi');
     assert.equal(of('/**\n * @name 六源合一\n */\n', '六源合一1.7.3.js').name, 'LX 六源合一');
+    assert.equal(of('/**\n * @name aya音源\n */\n', 'aya音源v1.0.2.js').id, 'lx.aya-yin-yuan');
     assert.equal(of('/**\n * @name 新星澜音乐源\n */\n', 'stellarwave-v0.0.14.js').id, 'lx.stellarwave');
     assert.equal(of('/**\n * @name Hello World\n */\n', 'HelloWorld音源(中秋快乐).js').id, 'lx.hello-world');
     assert.equal(of('/**\n * @name aya `https://t.me/aya_app_tool`\n */\n', 'aya音源v1.0.2.js').name, 'LX aya');
@@ -757,6 +757,7 @@ try {
     assert.equal(of('/**\n * @name 任意\n */\n', 'x.js', { id: 'my-source' }).id, 'lx.my-source');
     assert.equal(of('/**\n * @name 任意\n */\n', 'x.js', { name: '自定义名字' }).name, '自定义名字');
     assert.equal(of('/**\n * @name 幻音音源\n * @homepage https://github.com/\n */\n', '幻音音源 v3.js').homepage, undefined, '只有域名的主页不算主页');
+    assert.match(of('/**\n * @name 𠮷𠮷\n */\n', '𠮷𠮷.js').id, /^lx\.source-[0-9a-f]{10}$/, '拼音表和 ASCII 都没有可用字符时才退回哈希');
   });
 } finally {
   await server.close();

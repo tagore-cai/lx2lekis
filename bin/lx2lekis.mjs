@@ -16,7 +16,15 @@ import { fileURLToPath } from 'node:url';
 
 export const ADAPTER_VERSION = '0.4.0';
 const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '57-leaderboard.js', '58-playlist.js', '60-bridge.js'];
-const ADAPTER_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ADAPTER_DIR = join(HERE, '..', 'adapter');
+// 常用汉字 → 拼音（GB2312 6763 字，按音节归并，纯静态数据，不依赖第三方包）
+const LX2_PINYIN = new Map();
+for (const group of readFileSync(join(HERE, 'pinyin-table.txt'), 'utf8').trim().split('|')) {
+  const colon = group.indexOf(':');
+  const syllable = group.slice(0, colon);
+  for (const hanzi of group.slice(colon + 1)) LX2_PINYIN.set(hanzi, syllable);
+}
 
 // 各平台常见的音频 CDN / 接口域名，按脚本声明的平台自动补进白名单。
 const CDN_DEFAULTS = {
@@ -182,6 +190,28 @@ export function slugify(text) {
     .replace(/-$/, '');
 }
 
+/** 中文按拼音转成可 slug 的拉丁字母，让纯中文名字的插件 ID 也可读，而不是一串哈希。 */
+export function pinyinOf(text) {
+  let out = '';
+  let latin = '';
+  const flush = () => {
+    if (latin) {
+      out += latin + ' ';
+      latin = '';
+    }
+  };
+  for (const ch of String(text)) {
+    const syllable = LX2_PINYIN.get(ch);
+    if (syllable) {
+      flush();
+      out += syllable + ' ';
+    } else if (/[a-z0-9]/i.test(ch)) latin += ch;
+    else flush();
+  }
+  flush();
+  return out;
+}
+
 export function normalizeVersion(raw) {
   const text = String(raw || '').trim();
   const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?!\d)/i.exec(text);
@@ -279,9 +309,11 @@ export function buildPlugin(source, options = {}) {
     .replace(/\.js$/i, '')
     .replace(/[（(][^（）()]*[)）]/g, ' ')
     .replace(/[\s_-]*v?\d+(?:\.\d+)*\s*$/i, '');
-  // 中文在 slug 里会全部消失，所以要求候选里至少有一个 4 个字母以上的英文单词，否则退回内容哈希。
+  // 中文在 ASCII slug 里会全部消失，先尝试拉丁名字，再尝试中文名的拼音，最后才退回内容哈希。
+  const asciiCandidates = [options.id, header.name, fileSlug].filter(Boolean).map(slugify);
+  const pinyinCandidates = [header.name, fileSlug].filter(Boolean).map(value => slugify(pinyinOf(value)));
   const slug =
-    [options.id, header.name, fileSlug].filter(Boolean).map(slugify).find(value => /[a-z]{4,}/.test(value.replace(/^lx-/, ''))) ||
+    asciiCandidates.concat(pinyinCandidates).find(value => value && /[a-z]{4,}/.test(value.replace(/^lx-/, ''))) ||
     `source-${sha.slice(0, 10)}`;
   const id = `lx.${slug.replace(/^lx-/, '')}`;
   const name = (options.name || `LX ${header.name || fallbackName}`).slice(0, 64);
