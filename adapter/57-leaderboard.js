@@ -340,7 +340,7 @@ function lx2_kwBoardTracks(rawList) {
     const types = [];
     const _types = {};
     const qualitys = new Set();
-    for (const entry of String(item.n_minfo || '').split(';')) {
+    for (const entry of String(item.n_minfo || item.N_MINFO || '').split(';')) {
       const info = /level:(\w+),bitrate:(\d+),format:(\w+),size:([\w.]+)/.exec(entry);
       if (!info) continue;
       const quality = info[2];
@@ -360,7 +360,7 @@ function lx2_kwBoardTracks(rawList) {
       songmid: item.id,
       source: 'kw',
       interval: lx2_formatPlayTime(parseInt(item.duration, 10)),
-      img: item.pic,
+      img: item.pic || item.albumpic,
       types,
       _types,
     };

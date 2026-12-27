@@ -157,16 +157,21 @@ try {
     assert.equal(page.items[4].artworkUrl, 'https://d.musicapp.migu.cn/data/oss/1.webp');
   });
 
-  await test('browse：真实 QuickJS 宿主里返回 LX 榜单目录（热播榜单 + 平台 + 榜单列表）', () => {
-    const { report } = probe([...base, 'browse:', 'browse:hot', 'browse:platform:wy', 'browse:unknown'], { allowedExit: [0, 2] });
+  await test('browse：真实 QuickJS 宿主里返回 LX 榜单与歌单目录（无需联网的静态目录）', () => {
+    const { report } = probe([...base, 'browse:', 'browse:hot', 'browse:playlists', 'browse:playlists:wy', 'browse:platform:wy', 'browse:unknown'], { allowedExit: [0, 2] });
     const root = ok(report, 'browse:');
     assert.deepEqual(root.items.map(item => [item.kind, item.id]), [
-      ['folder', 'hot'], ['folder', 'platform:kw'], ['folder', 'platform:kg'], ['folder', 'platform:tx'], ['folder', 'platform:wy'],
+      ['folder', 'hot'], ['folder', 'playlists'], ['folder', 'platform:kw'], ['folder', 'platform:kg'], ['folder', 'platform:tx'], ['folder', 'platform:wy'],
     ]);
     const hot = ok(report, 'browse:hot');
     assert.deepEqual(hot.items.map(item => item.id), ['board:kw:16', 'board:kg:8888', 'board:tx:26', 'board:wy:3778678']);
+    const playlists = ok(report, 'browse:playlists');
+    assert.deepEqual(playlists.items.map(item => item.id), ['playlists:kw', 'playlists:kg', 'playlists:tx', 'playlists:wy']);
+    const wyCats = ok(report, 'browse:playlists:wy');
+    assert.ok(wyCats.items.some(item => item.id === 'pllist:wy:' && item.title === '全部'));
     const wy = ok(report, 'browse:platform:wy');
     assert.ok(wy.items.length >= 30);
+    assert.equal(wy.items[0].id, 'playlists:wy');
     assert.ok(wy.items.some(item => item.id === 'board:wy:3778678' && item.title === '热歌榜'));
     assert.deepEqual(ok(report, 'browse:unknown'), { items: [] });
   });

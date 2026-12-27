@@ -190,15 +190,27 @@ try {
   const fixtureA = readFileSync(join(HERE, 'fixtures', 'fake-source.js'), 'utf8').replaceAll('__BASE__', BASE).replaceAll('__RSA_KEY__', rsaSpki.replace(/\n/g, '\\n'));
   const built = buildPlugin(fixtureA, { fileName: '测试音源 v1.2.3.js' });
   const network = built.manifest.permissions.network;
-  // 榜单接口在垫片里写的是真实域名，离线测试时把这几条路由改写到 mock 服务器
+  // 榜单 / 歌单接口在垫片里写的是真实域名，离线测试时把这几条路由改写到 mock 服务器
   const boardTransport = (url, method, headers, body, timeoutMs) => {
     let target = url;
     if (url === 'https://music.163.com/weapi/v3/playlist/detail') target = `${BASE}/board/wyDetail`;
     else if (url === 'https://music.163.com/weapi/v3/song/detail') target = `${BASE}/board/wySong`;
-    else if (url === 'https://u.y.qq.com/cgi-bin/musicu.fcg') target = `${BASE}/board/tx`;
-    else if (url.startsWith('https://m.kugou.com/rank/info/')) target = `${BASE}/board/kg${url.slice('https://m.kugou.com/rank/info/'.length)}`;
+    else if (url === 'https://music.163.com/weapi/playlist/list') target = `${BASE}/playlist/wyList`;
+    else if (url.startsWith('https://u.y.qq.com/cgi-bin/musicu.fcg')) {
+      const queryData = new URL(url).searchParams.get('data');
+      const raw = body ? JSON.parse(Buffer.from(body).toString('utf8')) : queryData ? JSON.parse(queryData) : {};
+      if (raw.req_1) target = `${BASE}/playlist/txDetail`;
+      else if (raw.playlist && (raw.playlist.method === 'GetRecommendWhole' || raw.playlist.method === 'get_category_content')) target = `${BASE}/playlist/txList`;
+      else target = `${BASE}/board/tx`;
+    } else if (url.startsWith('https://m.kugou.com/rank/info/')) target = `${BASE}/board/kg${url.slice('https://m.kugou.com/rank/info/'.length)}`;
+    else if (url.startsWith('https://www.kugou.com/yy/special/single/')) target = `${BASE}/playlist/kgDetail`;
+    else if (url.startsWith('https://www.kugou.com/yy/special/index/') || url === 'https://www.kugou.com/yy/html/special.html') target = `${BASE}/playlist/kgList`;
     else if (url.startsWith('https://wbd.kuwo.cn/api/bd/bang/bang_info?')) target = `${BASE}/board/kw?${url.split('?')[1]}`;
+    else if (url.startsWith('https://wapi.kuwo.cn/api/pc/classify/playlist/')) target = `${BASE}/playlist/kwList`;
+    else if (url.startsWith('https://nplserver.kuwo.cn/pl.svc?')) target = `${BASE}/playlist/kwDetail`;
     else if (url.startsWith('https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/querycontentbyId.do?')) target = `${BASE}/board/mg?${url.split('?')[1]}`;
+    else if (url.startsWith('https://app.c.nf.migu.cn/pc/bmw/page-data/playlist-square-recommend/') || url.startsWith('https://app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza-listbytag/')) target = `${BASE}/playlist/mgList`;
+    else if (url.startsWith('https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?')) target = `${BASE}/playlist/mgDetail`;
     return requestOverSocket(target, method, headers, body, timeoutMs);
   };
   const plugin = loadPlugin(built.indexJs, { network, transport: boardTransport });
@@ -260,23 +272,25 @@ try {
     assert.deepEqual(plugin.capabilities, ['search', 'stream', 'browse']);
   });
 
-  await test('browse：根目录列出「热播榜单」与脚本声明的平台目录', async () => {
+  await test('browse：根目录列出「热播榜单」「歌单广场」与脚本声明的平台目录', async () => {
     const page = await plugin.fresh().call('browse', { path: '', limit: 100 });
     assert.deepEqual(page.items.map(item => [item.kind, item.id]), [
-      ['folder', 'hot'], ['folder', 'platform:kw'], ['folder', 'platform:kg'], ['folder', 'platform:tx'], ['folder', 'platform:wy'],
+      ['folder', 'hot'], ['folder', 'playlists'], ['folder', 'platform:kw'], ['folder', 'platform:kg'], ['folder', 'platform:tx'], ['folder', 'platform:wy'],
     ]);
     assert.equal(page.items[0].title, '热播榜单');
+    assert.equal(page.items[1].title, '歌单广场');
     assert.deepEqual(await plugin.fresh().call('browse', { path: 'anything', cursor: '1', limit: 100 }), { items: [] });
     await assert.rejects(plugin.fresh().call('browse', { path: 'platform:mg' }), error => code(error) === 'unsupported' && /不支持 咪咕音乐/.test(error.message));
   });
 
-  await test('browse：「热播榜单」与平台目录 → 榜单目录', async () => {
+  await test('browse：「热播榜单」与平台目录 → 歌单广场 + 榜单目录', async () => {
     const hot = await plugin.fresh().call('browse', { path: 'hot', limit: 100 });
     assert.deepEqual(hot.items.map(item => item.id), ['board:kw:16', 'board:kg:8888', 'board:tx:26', 'board:wy:3778678']);
     assert.match(hot.items[0].title, /酷我音乐 · 热歌榜/);
     const wy = await plugin.fresh().call('browse', { path: 'platform:wy', limit: 100 });
     assert.ok(wy.items.length >= 30);
-    assert.ok(wy.items.every(item => item.kind === 'folder' && item.id.startsWith('board:wy:')));
+    assert.ok(wy.items.every(item => item.kind === 'folder' && (item.id === 'playlists:wy' || item.id.startsWith('board:wy:'))));
+    assert.equal(wy.items[0].id, 'playlists:wy');
     assert.ok(wy.items.some(item => item.title === '热歌榜' && item.id === 'board:wy:3778678'));
   });
 
@@ -315,6 +329,40 @@ try {
     assert.equal(first.next, '2');
     const second = await plugin.fresh().call('browse', { path: 'board:kw:16', cursor: first.next, limit: 1 });
     assert.equal(second.items.length, 0);
+  });
+
+  await test('browse：歌单广场 → 分类 → 歌单列表 → 歌单曲目（四个平台 + 咪咕取数）', async () => {
+    const root = await plugin.fresh().call('browse', { path: 'playlists', limit: 100 });
+    assert.deepEqual(root.items.map(item => item.id), ['playlists:kw', 'playlists:kg', 'playlists:tx', 'playlists:wy']);
+    const cats = await plugin.fresh().call('browse', { path: 'playlists:wy', limit: 100 });
+    assert.ok(cats.items.length >= 10);
+    assert.ok(cats.items.some(item => item.id === 'pllist:wy:' && item.title === '全部'));
+    for (const source of ['kw', 'kg', 'tx', 'wy']) {
+      const list = await plugin.fresh().call('browse', { path: `pllist:${source}:`, limit: 100 });
+      assert.equal(list.items.length, 1, `${source} 歌单列表为空`);
+      assert.equal(list.items[0].kind, 'playlist');
+      assert.equal(list.items[0].id.startsWith(`pl:${source}:`), true);
+      assert.equal(list.items[0].title, '示例歌单');
+      const detail = await plugin.fresh().call('browse', { path: list.items[0].id, limit: 100 });
+      assert.ok(detail.items.length > 0, `${source} 歌单详情为空`);
+      assert.ok(detail.items.every(item => item.kind === 'track' && item.id.startsWith(`lx1.${source}.`)));
+      if (source === 'wy') {
+        const result = await plugin.fresh().call('stream', { id: detail.items[0].id, quality: 'high' });
+        assert.match(result.url, /^http:\/\/127\.0\.0\.1:\d+\/audio\//);
+      }
+    }
+    assert.deepEqual(server.failures, [], `mock 校验失败：${server.failures.join('；')}`);
+  });
+
+  await test('browse：咪咕歌单广场与歌单详情（fixture 未声明咪咕，直接测取数）', async () => {
+    const api = loadInternals(['lx2_fetchPlaylists', 'lx2_fetchPlaylistDetail'], { network: [...network, 'app.c.nf.migu.cn'], transport: boardTransport });
+    const square = await api.lx2_fetchPlaylists('mg', '', 1, 30);
+    assert.equal(square.list.length, 1);
+    assert.equal(square.list[0].name, '示例歌单');
+    const detail = await api.lx2_fetchPlaylistDetail('mg', square.list[0].id, 1, 100);
+    assert.equal(detail.list.length, 1);
+    assert.equal(detail.list[0].source, 'mg');
+    assert.equal(detail.list[0].name, '榜单歌曲');
   });
 
   await test('search：歌曲链接 / 平台:ID → 一条可直接播放的曲目', async () => {

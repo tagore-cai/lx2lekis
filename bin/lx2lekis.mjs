@@ -14,8 +14,8 @@ import { inflateSync } from 'node:zlib';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ADAPTER_VERSION = '0.3.0';
-const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '57-leaderboard.js', '60-bridge.js'];
+export const ADAPTER_VERSION = '0.4.0';
+const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '57-leaderboard.js', '58-playlist.js', '60-bridge.js'];
 const ADAPTER_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
 
 // 各平台常见的音频 CDN / 接口域名，按脚本声明的平台自动补进白名单。
@@ -31,6 +31,7 @@ const PLATFORM_NAMES = { wy: '网易云音乐', tx: 'QQ音乐', kg: '酷狗音�
 // 所以不管 CDN 白名单怎么选，这些域名都要放行。
 const SEARCH_HOSTS = { wy: ['interface.music.163.com'], tx: ['u.y.qq.com'], kg: ['songsearch.kugou.com'], kw: ['search.kuwo.cn'], mg: ['jadeite.migu.cn'] };
 const LEADERBOARD_HOSTS = { wy: ['music.163.com'], tx: ['u.y.qq.com', 'c.y.qq.com'], kg: ['m.kugou.com'], kw: ['wbd.kuwo.cn'], mg: ['app.c.nf.migu.cn'] };
+const PLAYLIST_HOSTS = { wy: ['music.163.com'], tx: ['u.y.qq.com', 'c.y.qq.com'], kg: ['www.kugou.com'], kw: ['wapi.kuwo.cn', 'nplserver.kuwo.cn'], mg: ['app.c.nf.migu.cn'] };
 
 const HEADER_BLOCK = /^\/\*[\S\s]+?\*\//;
 const HEADER_LINE = /^\s?\*\s?@(\w+)\s(.+)$/;
@@ -293,6 +294,7 @@ export function buildPlugin(source, options = {}) {
   // 内置搜索 / 榜单是垫片自带的功能，与脚本是否混淆、能否静态识别平台无关，统一放行
   for (const host of Object.values(SEARCH_HOSTS).flat()) network.add(host);
   for (const host of Object.values(LEADERBOARD_HOSTS).flat()) network.add(host);
+  for (const host of Object.values(PLAYLIST_HOSTS).flat()) network.add(host);
   for (const host of info.hosts) network.add(host);
 
   const manifest = {

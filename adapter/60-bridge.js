@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 桥接：Lekis 的 search / stream ↔ LX 脚本的 musicUrl。
+// 桥接：Lekis 的 search / browse / stream ↔ LX 客户端的搜索 / 榜单 / 歌单与脚本的 musicUrl。
 //
 // LX 脚本只做一件事：拿到一首歌的 musicInfo 和音质，解析出播放地址。Lekis 则要求插件
 // 自己给出搜索结果。所以这里的做法是：
@@ -322,11 +322,15 @@ function lx2_capabilities(scriptSource, meta) {
   }
 
   /**
-   * Lekis 的「浏览音源」页：用 LX 客户端的榜单做目录。
-   *   ''                       → 「热播榜单」快捷入口 + 各平台目录
-   *   'hot'                    → 各平台代表热歌榜 / TOP500
-   *   'platform:<平台>'         → 该平台的榜单列表
-   *   'board:<平台>:<榜单ID>'    → 榜单曲目（cursor 为页码）
+   * Lekis 的「浏览音源」页：用 LX 客户端的榜单与歌单做目录。
+   *   ''                         → 「热播榜单」「歌单广场」快捷入口 + 各平台目录
+   *   'hot'                      → 各平台代表热歌榜 / TOP500
+   *   'platform:<平台>'           → 该平台的歌单广场与榜单列表
+   *   'board:<平台>:<榜单ID>'      → 榜单曲目（cursor 为页码）
+   *   'playlists'                → 各平台歌单广场
+   *   'playlists:<平台>'          → 该平台的歌单分类
+   *   'pllist:<平台>:<分类>'       → 歌单列表（cursor 为页码）
+   *   'pl:<平台>:<歌单ID>'         → 歌单曲目（cursor 为页码）
    * 曲目 ID 与搜索一致（lx1.<平台>.<musicInfo>），点开即可交给脚本解析播放。
    */
   async function browse(params) {
@@ -334,10 +338,12 @@ function lx2_capabilities(scriptSource, meta) {
     const limit = Math.min(Math.max(1, Number(params && params.limit) || LX2_LEADERBOARD_LIMIT), LX2_LEADERBOARD_LIMIT);
     const current = await boot();
     const usable = LX2_ALL_SOURCES.filter(source => source !== 'local' && current.state.sources[source] && current.state.sources[source].actions.includes('musicUrl'));
+    const page = Math.max(1, parseInt(params && params.cursor, 10) || 1);
 
     if (!path) {
       const items = [];
       if (usable.length) items.push({ kind: 'folder', id: 'hot', title: '热播榜单', subtitle: '各平台热歌榜 / TOP500' });
+      if (usable.length) items.push({ kind: 'folder', id: 'playlists', title: '歌单广场', subtitle: '各平台歌单分类' });
       for (const source of usable) {
         if (!LX2_BOARDS[source]) continue;
         items.push({ kind: 'folder', id: `platform:${source}`, title: LX2_SOURCE_NAMES[source] || source, subtitle: `${LX2_BOARDS[source].length} 个榜单` });
@@ -356,12 +362,68 @@ function lx2_capabilities(scriptSource, meta) {
       return { items };
     }
 
+    if (path === 'playlists') {
+      return { items: usable.filter(source => LX2_PLAYLIST_CATEGORIES[source]).map(source => ({ kind: 'folder', id: `playlists:${source}`, title: LX2_SOURCE_NAMES[source] || source, subtitle: '歌单广场' })) };
+    }
+
     const platform = /^platform:([a-z]+)$/.exec(path);
     if (platform) {
       const source = platform[1];
       if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
-      const boards = LX2_BOARDS[source] || [];
-      return { items: boards.map(([bangid, name]) => ({ kind: 'folder', id: `board:${source}:${bangid}`, title: name, subtitle: LX2_SOURCE_NAMES[source] || source })) };
+      const items = [];
+      if (LX2_PLAYLIST_CATEGORIES[source]) items.push({ kind: 'folder', id: `playlists:${source}`, title: '歌单广场', subtitle: LX2_SOURCE_NAMES[source] || source });
+      for (const [bangid, name] of LX2_BOARDS[source] || []) items.push({ kind: 'folder', id: `board:${source}:${bangid}`, title: name, subtitle: LX2_SOURCE_NAMES[source] || source });
+      return { items };
+    }
+
+    const playlistRoot = /^playlists:([a-z]+)$/.exec(path);
+    if (playlistRoot) {
+      const source = playlistRoot[1];
+      if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
+      const categories = LX2_PLAYLIST_CATEGORIES[source] || [];
+      return { items: categories.map(([tagId, name]) => ({ kind: 'folder', id: `pllist:${source}:${tagId}`, title: name, subtitle: LX2_SOURCE_NAMES[source] || source })) };
+    }
+
+    const playlistList = /^pllist:([a-z]+):(.*)$/.exec(path);
+    if (playlistList) {
+      const source = playlistList[1];
+      const tagId = decodeURIComponent(playlistList[2] || '');
+      if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
+      const catName = (LX2_PLAYLIST_CATEGORIES[source] || []).find(entry => entry[0] === tagId)?.[1] || '歌单';
+      let result;
+      try {
+        result = await lx2_fetchPlaylists(source, tagId, page, limit);
+      } catch (error) {
+        host.log.warn(`[lx2lekis] ${LX2_SOURCE_NAMES[source] || source} 歌单广场「${catName}」获取失败：${lx2_errorText(error).slice(0, 200)}`);
+        if (page > 1) return { items: [] };
+        throw lx2_scriptError(error);
+      }
+      const items = result.list.map(item => ({
+        kind: 'playlist',
+        id: `pl:${source}:${item.id}`,
+        title: item.name,
+        subtitle: [item.author, item.total ? `${item.total}首` : ''].filter(Boolean).join(' · ') || LX2_SOURCE_NAMES[source],
+      }));
+      if (!items.length && page === 1) throw lx2_pluginError('unavailable', `${LX2_SOURCE_NAMES[source] || source} 歌单「${catName}」没有返回内容。`);
+      return result.hasMore ? { items, next: String(page + 1) } : { items };
+    }
+
+    const playlistDetail = /^pl:([a-z]+):([A-Za-z0-9_-]+)$/.exec(path);
+    if (playlistDetail) {
+      const source = playlistDetail[1];
+      const playlistId = playlistDetail[2];
+      if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
+      let result;
+      try {
+        result = await lx2_fetchPlaylistDetail(source, playlistId, page, limit);
+      } catch (error) {
+        host.log.warn(`[lx2lekis] ${LX2_SOURCE_NAMES[source] || source} 歌单 ${playlistId} 获取失败：${lx2_errorText(error).slice(0, 200)}`);
+        if (page > 1) return { items: [] };
+        throw lx2_scriptError(error);
+      }
+      const items = result.list.map(info => lx2_trackFromMusicInfo(source, info, ` [${LX2_SHORT_SOURCE_NAMES[source] || source}]`)).filter(Boolean);
+      if (!items.length && page === 1) throw lx2_pluginError('unavailable', `${LX2_SOURCE_NAMES[source] || source} 歌单 ${playlistId} 没有返回曲目。`);
+      return result.hasMore ? { items, next: String(page + 1) } : { items };
     }
 
     const board = /^board:([a-z]+):([A-Za-z0-9_-]+)$/.exec(path);
@@ -370,13 +432,12 @@ function lx2_capabilities(scriptSource, meta) {
       const bangid = board[2];
       if (!usable.includes(source)) throw lx2_pluginError('unsupported', `这个 LX 脚本不支持 ${LX2_SOURCE_NAMES[source] || source} 音源。`);
       const name = (LX2_BOARDS[source] || []).find(entry => entry[0] === bangid)?.[1] || bangid;
-      const page = Math.max(1, parseInt(params && params.cursor, 10) || 1);
       let result;
       try {
         result = await lx2_fetchBoard(source, bangid, page, limit);
       } catch (error) {
         host.log.warn(`[lx2lekis] ${LX2_SOURCE_NAMES[source] || source} 榜单「${name}」获取失败：${lx2_errorText(error).slice(0, 200)}`);
-        if (page > 1 && !result) return { items: [] };
+        if (page > 1) return { items: [] };
         throw lx2_scriptError(error);
       }
       const items = result.list.map(info => lx2_trackFromMusicInfo(source, info, ` [${LX2_SHORT_SOURCE_NAMES[source] || source}]`)).filter(Boolean);

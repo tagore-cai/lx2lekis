@@ -215,6 +215,53 @@ const BOARD_MOCKS = {
   },
 };
 
+// 五个平台的歌单广场 / 歌单详情：与 LX 手机端 songList.js 同形状，数据是造的。
+const PLAYLIST_MOCKS = {
+  wyList({ form }) {
+    if (!form.params || !/^[0-9a-fA-F]{256}$/.test(form.encSecKey || '')) throw new MockFailure('网易云 weapi 参数不对');
+    return { code: 200, total: 2, playlists: [{ id: 18480969427, name: '示例歌单', creator: { nickname: '作者甲' }, coverImgUrl: 'https://p1.music.126.net/1.jpg', trackCount: 2, description: '简介' }] };
+  },
+  txList() {
+    return {
+      code: 0,
+      playlist: { data: { FeedRsp: { FromLimit: 1, List: [{ Playlist: { basic: { tid: '7594432774', title: '示例歌单', creator: { nick: '作者甲' }, cover: { medium_url: 'https://qpic.y.qq.com/1.jpg' }, song_cnt: 2, desc: '简介' } } }] } } },
+    };
+  },
+  txDetail() {
+    return { code: 0, req_1: { code: 0, data: { total_song_num: 2, songlist: TX_SONGS.map(item => ({ ...item, title: '榜单歌曲' })), dirinfo: { title: '示例歌单' } } } };
+  },
+  kgList() {
+    return {
+      type: 'text/html; charset=utf-8',
+      raw: '<li class="s_3339907"><div class="pic"><a title="示例歌单"><img _src="http://c1.kgimg.com/custom/150/a.jpg"></a></div><div class="detail"><div class="top"><em>制作人：作者甲</em><strong><a title="示例歌单">示例歌单</a></strong></div><div class="text">简介</div><div class="btn"><a data-id="3339907" data-creat="作者甲" data-img="http://c1.kgimg.com/custom/150/a.jpg"></a></div></div></li>',
+    };
+  },
+  kgDetail() {
+    const raw = {
+      songname: '榜单歌曲', singername: '歌手甲', authors: [{ author_name: '歌手甲' }],
+      hash: KG_SONGS[0].FileHash, hash_128: KG_SONGS[0].FileHash, hash_320: KG_SONGS[0].HQFileHash, hash_flac: KG_SONGS[0].SQFileHash,
+      filesize_128: KG_SONGS[0].FileSize, filesize_320: KG_SONGS[0].HQFileSize, filesize_flac: KG_SONGS[0].SQFileSize,
+      timelength: 269, audio_id: 333001, album_id: 70001,
+    };
+    return { type: 'text/html; charset=utf-8', raw: `var data=${JSON.stringify([raw])},\n\tspecialData = {"specialId":"3339907","specialName":"示例歌单"};` };
+  },
+  kwList() {
+    return { code: 200, data: { total: 1, data: [{ id: 3721421551, name: '示例歌单', uname: '作者甲', img: 'https://img1.kuwo.cn/a.jpg', total: 3, desc: '简介' }] } };
+  },
+  kwDetail() {
+    return { result: 'ok', total: 1, musiclist: [{ id: 444001, name: '榜单歌曲 1', artist: '歌手甲', album: '专辑甲', albumid: '60001', duration: 269, N_MINFO: 'level:e,bitrate:128,format:mp3,size:4.12Mb;level:p,bitrate:320,format:mp3,size:10.3Mb' }] };
+  },
+  mgList() {
+    return { code: '000000', data: { contents: [{ contents: [{ view: 'ZJ-SongList-Item', txt: '示例歌单', action: 'mgmusic://song-list-info?id=234745866', img: 'https://d.musicapp.migu.cn/1.webp', txt2: '简介' }] }] } };
+  },
+  mgDetail() {
+    return {
+      code: '000000',
+      data: { totalCount: 1, songList: [{ songId: '3790007', copyrightId: '60054701923', songName: '榜单歌曲', album: '专辑甲', albumId: '8592', artists: [{ name: '歌手甲' }], duration: 269, audioFormats: [{ formatType: 'PQ', size: 4317311 }], img1: '/1.webp' }] },
+    };
+  },
+};
+
 export function startMockServer(port = 3719) {
   const hits = [];
   const server = createServer((req, res) => {
@@ -251,17 +298,17 @@ export function startMockServer(port = 3719) {
           return send(400, {}, { mockFailure: error.message });
         }
       }
-      // 榜单离线路由
-      if (path.startsWith('/board/')) {
-        const name = path.slice('/board/'.length);
-        const mock = BOARD_MOCKS[name];
+      // 榜单与歌单离线路由
+      if (path.startsWith('/board/') || path.startsWith('/playlist/')) {
+        const name = path.slice(path.indexOf('/', 1) + 1);
+        const mock = path.startsWith('/board/') ? BOARD_MOCKS[name] : PLAYLIST_MOCKS[name] || BOARD_MOCKS[name];
         if (!mock) return send(404, {}, { code: 404, path });
         try {
           const result = mock({ url, headers, raw: body, form: Object.fromEntries(new URLSearchParams(body.toString('utf8'))) });
           return send(200, {}, result.raw ?? result, result.type);
         } catch (error) {
           if (!(error instanceof MockFailure)) throw error;
-          server.failures.push(`board:${name}: ${error.message}`);
+          server.failures.push(`${path.slice(1)}: ${error.message}`);
           return send(400, {}, { mockFailure: error.message });
         }
       }
