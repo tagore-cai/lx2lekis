@@ -745,29 +745,29 @@ try {
     assert.deepEqual(desktopOnly.report.desktopOnlyApis, ['fetch()', 'XMLHttpRequest', 'window.']);
   });
 
-  await test('插件 ID / 名称：英文名去版本号、纯中文名转拼音、名字里的网址清掉', () => {
+  await test('插件 ID / 名称：id 取名字哈希、显示名保留中文原名、名字里的网址清掉', () => {
     const of = (source, fileName, options = {}) => buildPlugin(source, { fileName, ...options }).manifest;
-    assert.equal(of('/**\n * @name 六源合一\n */\n', '六源合一1.7.3.js').id, 'lx.liu-yuan-he-yi');
+    assert.equal(of('/**\n * @name 六源合一\n */\n', '六源合一1.7.3.js').id, 'lx.source-6e66ff33c2');
     assert.equal(of('/**\n * @name 六源合一\n */\n', '六源合一1.7.3.js').name, 'LX 六源合一');
-    assert.equal(of('/**\n * @name aya音源\n */\n', 'aya音源v1.0.2.js').id, 'lx.aya-yin-yuan');
-    assert.equal(of('/**\n * @name 新星澜音乐源\n */\n', 'stellarwave-v0.0.14.js').id, 'lx.stellarwave');
-    assert.equal(of('/**\n * @name Hello World\n */\n', 'HelloWorld音源(中秋快乐).js').id, 'lx.hello-world');
+    assert.equal(of('/**\n * @name aya音源\n */\n', 'aya音源v1.0.2.js').id, 'lx.source-5ea4a9a920');
+    assert.equal(of('/**\n * @name 新星澜音乐源\n */\n', 'stellarwave-v0.0.14.js').id, 'lx.source-b21e76e63f');
+    assert.equal(of('/**\n * @name Hello World\n */\n', 'HelloWorld音源(中秋快乐).js').id, 'lx.source-0a4d55a8d7');
     assert.equal(of('/**\n * @name aya `https://t.me/aya_app_tool`\n */\n', 'aya音源v1.0.2.js').name, 'LX aya');
-    assert.equal(of('/**\n * @name 屿溪终章\n */\n', '屿溪终章修复V1.js').id, of('/**\n * @name 屿溪终章\n */\n', '随便换个文件名.js').id, 'ID 跟内容走，不跟文件名走');
+    assert.equal(of('/**\n * @name 屿溪终章\n */\n', '屿溪终章修复V1.js').id, of('/**\n * @name 屿溪终章\n */\n', '随便换个文件名.js').id, 'ID 只跟名字走，不跟脚本内容和文件名走');
     assert.equal(of('/**\n * @name 任意\n */\n', 'x.js', { id: 'my-source' }).id, 'lx.my-source');
     assert.equal(of('/**\n * @name 任意\n */\n', 'x.js', { name: '自定义名字' }).name, '自定义名字');
     assert.equal(of('/**\n * @name 幻音音源\n * @homepage https://github.com/\n */\n', '幻音音源 v3.js').homepage, undefined, '只有域名的主页不算主页');
-    assert.match(of('/**\n * @name 𠮷𠮷\n */\n', '𠮷𠮷.js').id, /^lx\.source-[0-9a-f]{10}$/, '拼音表和 ASCII 都没有可用字符时才退回哈希');
+    assert.match(of('/**\n * @name 𠮷𠮷\n */\n', '𠮷𠮷.js').id, /^lx\.source-[0-9a-f]{10}$/);
   });
 
-  await test('zip 文件名可以用中文（只有 manifest.id 必须 ASCII）', () => {
+  await test('zip 默认用中文显示名（只有 manifest.id 必须 ASCII）', () => {
     const tmp = mkdtempSync('/tmp/lx2lekis-zip-');
     try {
       const built = buildPlugin('/**\n * @name 三音源融合\n */\n', { fileName: '三音源融合V9.9.9.js' });
-      writePlugin(built, tmp, { zip: true, zipName: built.manifest.name });
-      assert.equal(built.manifest.id, 'lx.san-yin-yuan-rong-he');
+      writePlugin(built, tmp, { zip: true });
+      assert.equal(built.manifest.id, 'lx.source-6df0707991');
       assert.ok(existsSync(`${tmp}/LX 三音源融合.zip`));
-      assert.ok(existsSync(`${tmp}/lx.san-yin-yuan-rong-he/plugin.json`));
+      assert.ok(existsSync(`${tmp}/lx.source-6df0707991/plugin.json`));
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

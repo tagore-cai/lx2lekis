@@ -18,13 +18,6 @@ export const ADAPTER_VERSION = '0.4.0';
 const ADAPTER_FILES = ['10-bytes.js', '30-crypto.js', '40-runtime.js', '50-lx.js', '55-search.js', '57-leaderboard.js', '58-playlist.js', '60-bridge.js'];
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ADAPTER_DIR = join(HERE, '..', 'adapter');
-// 常用汉字 → 拼音（GB2312 6763 字，按音节归并，纯静态数据，不依赖第三方包）
-const LX2_PINYIN = new Map();
-for (const group of readFileSync(join(HERE, 'pinyin-table.txt'), 'utf8').trim().split('|')) {
-  const colon = group.indexOf(':');
-  const syllable = group.slice(0, colon);
-  for (const hanzi of group.slice(colon + 1)) LX2_PINYIN.set(hanzi, syllable);
-}
 
 // 各平台常见的音频 CDN / 接口域名，按脚本声明的平台自动补进白名单。
 const CDN_DEFAULTS = {
@@ -190,28 +183,6 @@ export function slugify(text) {
     .replace(/-$/, '');
 }
 
-/** 中文按拼音转成可 slug 的拉丁字母，让纯中文名字的插件 ID 也可读，而不是一串哈希。 */
-export function pinyinOf(text) {
-  let out = '';
-  let latin = '';
-  const flush = () => {
-    if (latin) {
-      out += latin + ' ';
-      latin = '';
-    }
-  };
-  for (const ch of String(text)) {
-    const syllable = LX2_PINYIN.get(ch);
-    if (syllable) {
-      flush();
-      out += syllable + ' ';
-    } else if (/[a-z0-9]/i.test(ch)) latin += ch;
-    else flush();
-  }
-  flush();
-  return out;
-}
-
 export function normalizeVersion(raw) {
   const text = String(raw || '').trim();
   const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?!\d)/i.exec(text);
@@ -302,21 +273,12 @@ export function buildPlugin(source, options = {}) {
   const header = parseHeader(source);
   const info = analyze(source);
   const fallbackName = basename(options.fileName || 'lx-source.js', extname(options.fileName || 'lx-source.js')).trim() || 'lx-source';
-  const sha = createHash('sha1').update(source, 'utf8').digest('hex');
-  // ID 只能是小写字母数字：脚本名多是中文，所以依次尝试 指定 ID → @name → 文件名，都没有再退回哈希。
-  // 文件名去掉括号说明和结尾的版本号（v1.2.3、V9、1.10.05 …），剩下的部分才有资格当 ID
-  const fileSlug = fallbackName
-    .replace(/\.js$/i, '')
-    .replace(/[（(][^（）()]*[)）]/g, ' ')
-    .replace(/[\s_-]*v?\d+(?:\.\d+)*\s*$/i, '');
-  // 中文在 ASCII slug 里会全部消失，先尝试拉丁名字，再尝试中文名的拼音，最后才退回内容哈希。
-  const asciiCandidates = [options.id, header.name, fileSlug].filter(Boolean).map(slugify);
-  const pinyinCandidates = [header.name, fileSlug].filter(Boolean).map(value => slugify(pinyinOf(value)));
-  const slug =
-    asciiCandidates.concat(pinyinCandidates).find(value => value && /[a-z]{4,}/.test(value.replace(/^lx-/, ''))) ||
-    `source-${sha.slice(0, 10)}`;
-  const id = `lx.${slug.replace(/^lx-/, '')}`;
-  const name = (options.name || `LX ${header.name || fallbackName}`).slice(0, 64);
+  const rawName = header.name || fallbackName;
+  // Lekis 的 manifest.id 必须 ASCII，而中文名直接体现不进去；取名字的哈希即可，
+  // 同一个名字的脚本升级后 ID 不变，zip 文件名用中文显示名。
+  const nameHash = createHash('sha1').update(rawName, 'utf8').digest('hex').slice(0, 10);
+  const id = options.id ? `lx.${slugify(options.id).replace(/^lx-/, '')}` : `lx.source-${nameHash}`;
+  const name = (options.name || `LX ${rawName}`).slice(0, 64);
   const version = normalizeVersion(header.version || (fallbackName.match(/v?\d+(?:\.\d+)+/i) || [''])[0]);
 
   const cdnMode = options.cdn || 'auto';
@@ -477,7 +439,7 @@ export function writePlugin(built, outDir, { zip = false, force = false, zipName
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify(built.manifest, null, 2) + '\n');
   writeFileSync(join(dir, 'index.js'), built.indexJs);
   if (zip) {
-    const zipPath = join(outDir, `${safeZipName(zipName || built.manifest.id)}.zip`);
+    const zipPath = join(outDir, `${safeZipName(zipName || built.manifest.name)}.zip`);
     writeFileSync(zipPath, makeZip([['plugin.json', readFileSync(join(dir, 'plugin.json'))], ['index.js', Buffer.from(built.indexJs, 'utf8')]]));
   }
   return dir;
@@ -546,7 +508,7 @@ async function main(argv) {
     if (!file) return usage('convert 需要一个脚本路径');
     const source = readFileSync(file, 'utf8');
     const built = buildPlugin(source, { fileName: basename(file), id: flags.id, name: flags.name, network: parseNetwork(flags.network), cdn: flags.cdn });
-    const dir = writePlugin(built, outDir, { zip: !!flags.zip, force: !!flags.force, zipName: flags['cn-zip'] ? built.manifest.name : undefined });
+    const dir = writePlugin(built, outDir, { zip: !!flags.zip, force: !!flags.force });
     console.log(formatReport(built.report));
     console.log(`  输出      : ${dir}${flags.zip ? ` + ${dir}.zip` : ''}`);
     if (!built.report.isLx) console.log('  警告      : 这个文件看起来不是 LX 自定义源脚本（没找到 lx / EVENT_NAMES / musicUrl）。');
@@ -569,7 +531,7 @@ async function main(argv) {
         final = buildPlugin(source, { fileName: basename(file), id: `${built.manifest.id}-${createHash('sha1').update(source).digest('hex').slice(0, 6)}`, network: parseNetwork(flags.network), cdn: flags.cdn });
       }
       seen.add(final.manifest.id);
-      const target = writePlugin(final, outDir, { zip: !!flags.zip, force: true, zipName: flags['cn-zip'] ? final.manifest.name : undefined });
+      const target = writePlugin(final, outDir, { zip: !!flags.zip, force: true });
       reports.push({ file, dir: target, ...final.report });
       console.log(`${final.report.isLx ? '✓' : '?'} ${basename(file).padEnd(44)} → ${final.manifest.id}`);
     }
@@ -584,8 +546,8 @@ async function main(argv) {
 function usage(message) {
   if (message) console.error(`错误：${message}\n`);
   console.error(`用法：
-  lx2lekis convert <脚本.js> [--out 目录] [--id ID] [--name 名称] [--network a.com,b.com] [--cdn auto|all|none] [--zip] [--cn-zip] [--force]
-  lx2lekis batch <目录> [--out 目录] [--network ...] [--cdn ...] [--zip] [--cn-zip]
+  lx2lekis convert <脚本.js> [--out 目录] [--id ID] [--name 名称] [--network a.com,b.com] [--cdn auto|all|none] [--zip] [--force]
+  lx2lekis batch <目录> [--out 目录] [--network ...] [--cdn ...] [--zip]
   lx2lekis inspect <脚本.js> [--json]`);
   return 1;
 }
