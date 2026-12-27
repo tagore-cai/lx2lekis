@@ -1,6 +1,6 @@
 {
   "name": "lx2lekis",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "private": true,
   "description": "把 LX Music 自定义音源脚本转换成 Lekis Music 插件（手机端补环境 + 桥接）",
   "license": "MIT",
