@@ -1,0 +1,16 @@
+{
+  "name": "lx2lekis",
+  "version": "0.2.0",
+  "private": true,
+  "description": "把 LX Music 自定义音源脚本转换成 Lekis Music 插件（手机端补环境 + 桥接）",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node test/run.mjs",
+    "test:host": "node test/run-host.mjs",
+    "convert": "node bin/lx2lekis.mjs"
+  }
+}

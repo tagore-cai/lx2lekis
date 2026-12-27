@@ -1,0 +1,19 @@
+[package]
+name = "lekis-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Offline acceptance probe: run a Lekis JS plugin inside the real QuickJS plugin host with a local mock HTTP server."
+
+[dependencies]
+lekis-plugin-host = { git = "https://github.com/aoxzh/lekis-music.git", rev = "b270db15d38c4ac641857944083fe5e856d95038" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+# 只用来在 mock 里校验签名（SHA-1 / MD5）；版本跟随 reqwest 已经锁定的那份
+ring = "0.17"
+md-5 = "0.10"
+
+[profile.dev]
+opt-level = 1
